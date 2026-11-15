@@ -142,6 +142,11 @@ kubectl logs \
   --prefix=true
 ```
 
+Access Redis KV store:
+```
+kubectl exec -it redis-0 -- redis-cli
+```
+
 Note that in order for this routing to work, you must bind Axum to `0.0.0.0:<port>`, where `<port>` matches the exposed
 port of the corresponding hydro service. Next, find the Knative URL for your service (possibly requires replacing the service name in the following command):
 

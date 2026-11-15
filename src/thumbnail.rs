@@ -123,12 +123,12 @@ pub fn thumbnail_service<'a>(
         .flat_map_ordered(q!(|request| {
             let reply = crate::http::Message::map(request, self::render);
             let archive_copy = reply.payload.clone();
-            let length = archive_copy.as_ref().unwrap().len();
+            let length = archive_copy.as_ref().map(|payload| payload.len()).map_err(|error| error.clone());
 
             [
                 self::Delivery::Client(reply),
                 self::Delivery::Archive(archive_copy),
-                self::Delivery::Log(Ok(length)),
+                self::Delivery::Log(length),
             ]
         }))
         .partition(q!(|item| { matches!(item, self::Delivery::Client(_)) }));
@@ -171,26 +171,40 @@ pub fn thumbnail_service<'a>(
             self::Delivery::Log(length) => Some(length),
             _ => None,
         }))
+        .scan(
+            q!(|| 0_u64),
+            q!(|counter: &mut u64, length: Result<usize, String>| {
+                *counter += 1;
+                Some(length.map(|bytes| (bytes, *counter)))
+            }),
+        )
         .send(log, HTTP.lossy(nondet!(/** Knative HTTP may lose messages. Don't care for this test application*/)).bincode())
         .assume_ordering::<TotalOrder>(
             nondet!(/** Process incoming messages in their
                                     * arbitrary arrival order. */)
         )
         .for_each(q!(|result| match result {
-            Ok(bytes) => eprintln!("[Log] received number {} from thumbnail-service", bytes),
+            Ok((bytes, number)) => eprintln!("[Log] Thumbnail message #{}: {} bytes", number, bytes),
             Err(error) => eprintln!("[Log] error receiving from thumbnail-service: {:?}", error),
         }));
 
     received_by_archive.map(q!(|response| {
             Response::map(response, |payload| payload.len())
         }))
+        .scan(
+            q!(|| 0_u64),
+            q!(|counter: &mut u64, length: Result<usize, String>| {
+                *counter += 1;
+                Some(length.map(|bytes| (bytes, *counter)))
+            }),
+        )
         .send(log, HTTP.lossy(nondet!(/** Knative HTTP may lose messages. Don't care for this test application*/)).bincode())
         .assume_ordering::<TotalOrder>(
             nondet!(/** Process incoming messages in their
                                                * arbitrary arrival order. */)
         )
         .for_each(q!(|result| match result {
-            Ok(bytes) => eprintln!("[Log] received number {} from archive-service", bytes),
+            Ok((bytes, number)) => eprintln!("[Log] Archive message #{}: {} bytes", number, bytes),
             Err(error) => eprintln!("[Log] error receiving from archive-service: {:?}", error),
         }));
 
