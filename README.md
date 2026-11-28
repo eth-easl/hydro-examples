@@ -120,6 +120,11 @@ kubectl apply -f target/hydro_trybuild/hydro-examples/deploy/hy-archive-loc2v1/h
 kubectl apply -f target/hydro_trybuild/hydro-examples/deploy/hy-log-loc3v1/hy-log-loc3v1.yaml
 ```
 
+```bash
+kind load docker-image dev.local/hy-service-loc1v1:v1 --name knative
+kubectl apply -f target/hydro_trybuild/hydro-examples/deploy/hy-service-loc1v1/hy-service-loc1v1.yaml
+```
+
 Inspect the logs for a service (accumulated over all pods):
 
 ```bash
@@ -171,4 +176,124 @@ curl --fail-with-body \
   -H 'Host: hy-service-loc1v1.default.127.0.0.1.sslip.io' \
   'http://127.0.0.1:8080/thumbnail?width=320&height=240' \
   --output thumbnail.png
+```
+
+## Locust benchmarking
+
+```
+cd ~/workspace/hydro-benchmarks
+source .venv/bin/activate
+
+locust -f locustfile.py \
+    --host http://127.0.0.1:8080
+```
+
+then go to `http://localhost:8089` in the browser.
+
+## Cloudlab setup
+
+Wait until k8s finished installing (i.e., kubectl becomes available): Follow installation logs with
+
+```
+sudo tail -f /local/logs/setup.log
+```
+
+Install Knative (version 1.16.3 as we have Kubernetes v1.29: https://github.com/knative/community/blob/main/mechanics/RELEASE-SCHEDULE.md?utm_source=chatgpt.com)
+
+```
+kubectl apply -f https://github.com/knative/serving/releases/download/knative-v1.16.3/serving-crds.yaml
+kubectl apply -f https://github.com/knative/serving/releases/download/knative-v1.16.3/serving-core.yaml
+kubectl apply -f https://github.com/knative-extensions/net-kourier/releases/download/knative-v1.16.0/kourier.yaml
+```
+
+Configure Knative to use Kourier:
+
+```
+kubectl patch configmap config-network \
+  -n knative-serving \
+  --type merge \
+  -p '{"data":{"ingress-class":"kourier.ingress.networking.knative.dev"}}'
+```
+
+Install default development tools:
+
+```
+sudo apt update
+
+sudo apt install -y \
+    build-essential \
+    pkg-config \
+    libssl-dev \
+    protobuf-compiler \
+    clang \
+    cmake \
+    curl \
+    git \
+    jq \
+    python3-pip \
+    python3-venv \
+    htop \
+    tmux \
+    sysstat
+```
+
+Install rust & cargo:
+
+```
+curl --proto '=https' --tlsv1.2 -sSf \
+  https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+rustup target add x86_64-unknown-linux-musl
+sudo apt install -y musl-tools
+
+rustc --version
+cargo --version
+```
+
+
+Checkout relevant git repositories:
+
+
+```
+mkdir -p ~/workspace
+cd ~/workspace
+
+git clone --branch feat/andreas-sp \
+  https://github.com/eth-easl/hydro-examples.git
+
+git clone https://github.com/Knexli/hydro_SP.git
+
+git clone https://github.com/Knexli/hydro-benchmarks.git
+```
+
+Install redis:
+
+```
+cd ~/workspace/hydro-examples
+kubectl apply -f path/to/redis.yaml
+```
+
+Add current user to docker group:
+
+```
+sudo usermod -aG docker "$USER"
+newgrp docker
+```
+
+Create python .venv for all experiments:
+
+```
+mkdir -p ~/experiments
+cd ~/experiments
+
+python3 -m venv .venv
+source .venv/bin/activate
+
+pip install locust pandas matplotlib
+```
+
+Compile & run as before:
+
+```
+cargo run --example thumbnail_local -- 0.0.0.0:8080
 ```

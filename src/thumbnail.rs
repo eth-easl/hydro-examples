@@ -14,6 +14,9 @@ use axum::{
 use hydro_lang::networking::HTTP;
 use serde::Deserialize;
 
+use std::thread::sleep;
+use std::time::Duration;
+
 pub struct Service;
 pub struct Archive;
 pub struct Log;
@@ -34,7 +37,13 @@ pub struct Request {
     pub image: Vec<u8>,
 }
 
+#[derive(Clone, Debug)]
+pub struct RequestSmallPayload {
+    pub query_no: u32,
+}
+
 pub type Response = Result<Vec<u8>, String>;
+pub type ResponseSmallPayload = Result<Vec<u8>, String>;
 
 fn validate_dimensions(width: u32, height: u32) -> Result<(), String> {
     if !(1..=MAX_DIMENSION).contains(&width) || !(1..=MAX_DIMENSION).contains(&height) {
@@ -71,6 +80,15 @@ pub fn render(request: Request) -> Response {
     Ok(output.into_inner())
 }
 
+pub fn work_small_payload(request: RequestSmallPayload) -> Response {
+    eprintln!(
+        "Thumbnail service received request, query_no: {}",
+        request.query_no
+    );
+    let output: Vec<u8> = request.query_no.to_le_bytes().to_vec();
+    Ok(output)
+}
+
 #[derive(Deserialize)]
 struct Size {
     width: u32,
@@ -90,6 +108,32 @@ async fn handle_thumbnail(
             width: size.width,
             height: size.height,
             image: body.to_vec(),
+        })
+        .await
+    {
+        Ok(Ok(bytes)) => (
+            [("content-type", "image/png"), ("cache-control", "no-store")],
+            bytes,
+        )
+            .into_response(),
+        Ok(Err(error)) => (StatusCode::UNPROCESSABLE_ENTITY, error).into_response(),
+        Err(error) => error.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct SizeSmallPayload {
+    query_no: u32,
+}
+
+async fn handle_thumbnail_small_payload(
+    State(bridge): State<Bridge<RequestSmallPayload, Response>>,
+    Query(query_param): Query<SizeSmallPayload>,
+    body: Bytes,
+) -> axum::response::Response {
+    match bridge
+        .call(RequestSmallPayload {
+            query_no: query_param.query_no,
         })
         .await
     {
@@ -123,7 +167,10 @@ pub fn thumbnail_service<'a>(
         .flat_map_ordered(q!(|request| {
             let reply = crate::http::Message::map(request, self::render);
             let archive_copy = reply.payload.clone();
-            let length = archive_copy.as_ref().map(|payload| payload.len()).map_err(|error| error.clone());
+            let length = archive_copy
+                .as_ref()
+                .map(|payload| payload.len())
+                .map_err(|error| error.clone());
 
             [
                 self::Delivery::Client(reply),
@@ -152,19 +199,22 @@ pub fn thumbnail_service<'a>(
             self::Delivery::Archive(result) => Some(result),
             _ => None,
         }))
-        .send(archive, HTTP.lossy(nondet!(/** Knative HTTP may lose messages. Don't care for this test application*/)).bincode())
-        .assume_ordering::<TotalOrder>(
-            nondet!(/** Process incoming messages in their
-                         * arbitrary arrival order. */)
-        );
+        .send(
+            archive,
+            HTTP.lossy(
+                nondet!(/** Knative HTTP may lose messages. Don't care for this test application*/),
+            )
+                .bincode(),
+        )
+        .assume_ordering::<TotalOrder>(nondet!(/** Process incoming messages in their
+                                * arbitrary arrival order. */));
 
-    received_by_archive.clone()
-        .for_each(q!(|result| {
-            match result {
-                Ok(bytes) => eprintln!("[Archive] received {} bytes", bytes.len()),
-                Err(error) => eprintln!("[Archive] error: {:?}", error),
-            }
-        }));
+    received_by_archive.clone().for_each(q!(|result| {
+        match result {
+            Ok(bytes) => eprintln!("[Archive] received {} bytes", bytes.len()),
+            Err(error) => eprintln!("[Archive] error: {:?}", error),
+        }
+    }));
 
     log_items
         .filter_map(q!(|item| match item {
@@ -178,17 +228,23 @@ pub fn thumbnail_service<'a>(
                 Some(length.map(|bytes| (bytes, *counter)))
             }),
         )
-        .send(log, HTTP.lossy(nondet!(/** Knative HTTP may lose messages. Don't care for this test application*/)).bincode())
-        .assume_ordering::<TotalOrder>(
-            nondet!(/** Process incoming messages in their
-                                    * arbitrary arrival order. */)
+        .send(
+            log,
+            HTTP.lossy(
+                nondet!(/** Knative HTTP may lose messages. Don't care for this test application*/),
+            )
+                .bincode(),
         )
+        .assume_ordering::<TotalOrder>(nondet!(/** Process incoming messages in their
+                                           * arbitrary arrival order. */))
         .for_each(q!(|result| match result {
-            Ok((bytes, number)) => eprintln!("[Log] Thumbnail message #{}: {} bytes", number, bytes),
+            Ok((bytes, number)) =>
+                eprintln!("[Log] Thumbnail message #{}: {} bytes", number, bytes),
             Err(error) => eprintln!("[Log] error receiving from thumbnail-service: {:?}", error),
         }));
 
-    received_by_archive.map(q!(|response| {
+    received_by_archive
+        .map(q!(|response| {
             Response::map(response, |payload| payload.len())
         }))
         .scan(
@@ -198,16 +254,102 @@ pub fn thumbnail_service<'a>(
                 Some(length.map(|bytes| (bytes, *counter)))
             }),
         )
-        .send(log, HTTP.lossy(nondet!(/** Knative HTTP may lose messages. Don't care for this test application*/)).bincode())
-        .assume_ordering::<TotalOrder>(
-            nondet!(/** Process incoming messages in their
-                                               * arbitrary arrival order. */)
+        .send(
+            log,
+            HTTP.lossy(
+                nondet!(/** Knative HTTP may lose messages. Don't care for this test application*/),
+            )
+                .bincode(),
         )
+        .assume_ordering::<TotalOrder>(nondet!(/** Process incoming messages in their
+                                                      * arbitrary arrival order. */))
         .for_each(q!(|result| match result {
             Ok((bytes, number)) => eprintln!("[Log] Archive message #{}: {} bytes", number, bytes),
             Err(error) => eprintln!("[Log] error receiving from archive-service: {:?}", error),
         }));
+}
 
+pub fn thumbnail_service_small_payload<'a>(
+    service: &Process<'a, Service>,
+    archive: &Process<'a, Archive>,
+    log: &Process<'a, Log>,
+) {
+    let (requests, responses) = crate::http::serve_knative(
+        service,
+        Config::default(),
+        q!(|bridge| {
+            Router::new()
+                .route("/health", axum::routing::get(|| async { "ok" }))
+                .route(
+                    "/thumbnail",
+                    axum::routing::post(self::handle_thumbnail_small_payload),
+                )
+                .layer(DefaultBodyLimit::max(self::MAX_BODY))
+                .with_state(bridge)
+        }),
+    );
+
+    let items = requests.map(q!(|request| {
+        let reply = crate::http::Message::map(request, self::work_small_payload);
+
+        let payload = reply.payload.as_ref().unwrap();
+        let number = u32::from_le_bytes(payload.as_slice().try_into().unwrap());
+
+        eprintln!("[Thumbnail] Sink received query_no {}", number);
+
+        reply
+    }));
+
+    responses.complete(items.weaken_ordering::<NoOrder>());
+}
+
+pub fn thumbnail_service_small_payload_with_state<'a>(
+    service: &Process<'a, Service>,
+    archive: &Process<'a, Archive>,
+    log: &Process<'a, Log>,
+) {
+    let (requests, responses) = crate::http::serve_knative(
+        service,
+        Config::default(),
+        q!(|bridge| {
+            Router::new()
+                .route("/health", axum::routing::get(|| async { "ok" }))
+                .route(
+                    "/thumbnail",
+                    axum::routing::post(self::handle_thumbnail_small_payload),
+                )
+                .layer(DefaultBodyLimit::max(self::MAX_BODY))
+                .with_state(bridge)
+        }),
+    );
+    let items = requests
+        .map(q!(|request| {
+            let reply = crate::http::Message::map(request, self::work_small_payload);
+            std::sync::Arc::new(reply)
+        }))
+        // .map(q!(|reply| async move {
+        //     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        //     reply
+        // }))
+        // .resolve_futures_ordered()
+        .map(q!(|reply| {
+            std::thread::sleep(std::time::Duration::from_millis(0)); // note that this blocks the entire hydro thread from continuing work -> will achieve roughly 50 req/s
+            reply
+        }))
+        .scan(
+            q!(|| 0_u64),
+            q!(|counter, reply| {
+                *counter += 1;
+                Some((reply, *counter))
+            }),
+        )
+        .map(q!(|(reply, number)| {
+            eprintln!("[Thumbnail] Sink received seq_no #{} from scan", number);
+
+            std::sync::Arc::try_unwrap(reply).unwrap_or_else(|_| panic!("Failed to unwrap Arc"))
+        }));
+
+    responses.complete(items.weaken_ordering::<NoOrder>());
 }
 
 #[cfg(test)]
@@ -236,7 +378,7 @@ mod tests {
                     &response.unwrap(),
                     image::ImageFormat::Png,
                 )
-                .unwrap();
+                    .unwrap();
                 assert_eq!((output.width(), output.height()), expected);
             }
         }
@@ -256,7 +398,7 @@ mod tests {
                     height,
                     image: bytes
                 })
-                .is_err()
+                    .is_err()
             );
         }
     }
