@@ -192,6 +192,14 @@ then go to `http://localhost:8089` in the browser.
 
 ## Cloudlab setup
 
+Add ssh key to client locally:
+
+```
+eval $(ssh-agent)
+ssh-add ~/.ssh/id_cloudlab
+```
+
+
 Wait until k8s finished installing (i.e., kubectl becomes available): Follow installation logs with
 
 ```
@@ -270,7 +278,7 @@ Install redis:
 
 ```
 cd ~/workspace/hydro-examples
-kubectl apply -f path/to/redis.yaml
+kubectl apply -f ./redis.yaml
 ```
 
 Add current user to docker group:
@@ -296,4 +304,40 @@ Compile & run as before:
 
 ```
 cargo run --example thumbnail_local -- 0.0.0.0:8080
+```
+
+For communicating with the application find the kourier cluster ip with
+
+```
+kubectl get svc kourier-internal -n kourier-system
+```
+
+and set it as in `export KOURIER_IP=192.168.163.54` and then use
+
+```
+curl -v \
+    -X POST \
+    -H "Host: hy-service-loc1v1.default.127.0.0.1.sslip.io" \
+    -H "Content-Type: application/octet-stream" \
+    --data-binary @photo.jpg \
+    "http://$KOURIER_IP/thumbnail?width=320&height=240" \
+    -o thumbnail.png
+```
+
+Running locust experiment (sample config):
+TODO: FIGURE OUT HOW TO ACCESS LOCUST PAGE FROM EXTERNAL MAYBE
+
+```
+mkdir -p results
+
+locust -f locustfile.py \
+    --host "http://$KOURIER_IP" \
+    --processes 3 \
+    --headless \
+    --users 10 \
+    --spawn-rate 0.25 \
+    --run-time 2m \
+    --csv results/10users-serverless-redis-1proc \
+    --csv-full-history \
+    --html results/20users.html
 ```

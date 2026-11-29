@@ -332,10 +332,10 @@ pub fn thumbnail_service_small_payload_with_state<'a>(
         //     reply
         // }))
         // .resolve_futures_ordered()
-        .map(q!(|reply| {
-            std::thread::sleep(std::time::Duration::from_millis(0)); // note that this blocks the entire hydro thread from continuing work -> will achieve roughly 50 req/s
-            reply
-        }))
+        // .map(q!(|reply| {
+        //     std::thread::sleep(std::time::Duration::from_millis(0)); // note that this blocks the entire hydro thread from continuing work -> will achieve roughly 50 req/s
+        //     reply
+        // }))
         .scan(
             q!(|| 0_u64),
             q!(|counter, reply| {
@@ -344,7 +344,9 @@ pub fn thumbnail_service_small_payload_with_state<'a>(
             }),
         )
         .map(q!(|(reply, number)| {
-            eprintln!("[Thumbnail] Sink received seq_no #{} from scan", number);
+            if (number % 10_000 == 0) {
+                eprintln!("[Thumbnail] Sink received seq_no #{} from scan", number);
+            }
 
             std::sync::Arc::try_unwrap(reply).unwrap_or_else(|_| panic!("Failed to unwrap Arc"))
         }));
