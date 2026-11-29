@@ -320,10 +320,13 @@ pub fn thumbnail_service_small_payload<'a>(
         }))
         .send(
             log,
-            TCP.fail_stop()
-                .name("thumbnail_to_log")
+            HTTP.lossy(
+                nondet!(/** Knative HTTP may lose messages. Don't care for this test application*/),
+            )
                 .bincode(),
         )
+        .assume_ordering::<TotalOrder>(nondet!(/** Process incoming messages in their
+                                                             * arbitrary arrival order. */))
         .for_each(q!(|number| {
             if number % 1_000 == 0 {
                 eprintln!("[Log] Received query_no #{}", number);
