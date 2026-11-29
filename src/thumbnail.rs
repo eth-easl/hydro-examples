@@ -1,5 +1,5 @@
 //! One stateless HTTP service per platform-managed instance.
-use hydro_lang::live_collections::stream::NoOrder;
+use hydro_lang::live_collections::stream::{NoOrder, TotalOrder};
 use hydro_lang::prelude::*;
 use std::io::Cursor;
 
@@ -13,7 +13,18 @@ use axum::{
 };
 use serde::Deserialize;
 
+use std::thread::sleep;
+use std::time::Duration;
+
 pub struct Service;
+pub struct Archive;
+pub struct Log;
+
+enum Delivery {
+    Client(crate::http::Message<Response, Response>),
+    Archive(Response),
+    Log(Result<usize, String>),
+}
 
 pub const MAX_DIMENSION: u32 = 2048;
 pub const MAX_BODY: usize = 8 * 1024 * 1024;
@@ -25,7 +36,13 @@ pub struct Request {
     pub image: Vec<u8>,
 }
 
+#[derive(Clone, Debug)]
+pub struct RequestSmallPayload {
+    pub query_no: u32,
+}
+
 pub type Response = Result<Vec<u8>, String>;
+pub type ResponseSmallPayload = Result<Vec<u8>, String>;
 
 fn validate_dimensions(width: u32, height: u32) -> Result<(), String> {
     if !(1..=MAX_DIMENSION).contains(&width) || !(1..=MAX_DIMENSION).contains(&height) {
@@ -61,6 +78,15 @@ pub fn render(request: Request) -> Response {
     Ok(output.into_inner())
 }
 
+pub fn work_small_payload(request: RequestSmallPayload) -> Response {
+    eprintln!(
+        "Thumbnail service received request, query_no: {}",
+        request.query_no
+    );
+    let output: Vec<u8> = request.query_no.to_le_bytes().to_vec();
+    Ok(output)
+}
+
 #[derive(Deserialize)]
 struct Size {
     width: u32,
@@ -93,7 +119,38 @@ async fn handle_thumbnail(
     }
 }
 
-pub fn thumbnail_service<'a>(service: &Process<'a, Service>, address: std::net::SocketAddr) {
+#[derive(Deserialize)]
+struct SizeSmallPayload {
+    query_no: u32,
+}
+
+async fn handle_thumbnail_small_payload(
+    State(bridge): State<Bridge<RequestSmallPayload, Response>>,
+    Query(query_param): Query<SizeSmallPayload>,
+    body: Bytes,
+) -> axum::response::Response {
+    match bridge
+        .call(RequestSmallPayload {
+            query_no: query_param.query_no,
+        })
+        .await
+    {
+        Ok(Ok(bytes)) => (
+            [("content-type", "image/png"), ("cache-control", "no-store")],
+            bytes,
+        )
+            .into_response(),
+        Ok(Err(error)) => (StatusCode::UNPROCESSABLE_ENTITY, error).into_response(),
+        Err(error) => error.into_response(),
+    }
+}
+
+pub fn thumbnail_service<'a>(
+    service: &Process<'a, Service>,
+    archive: &Process<'a, Archive>,
+    log: &Process<'a, Log>,
+    address: std::net::SocketAddr,
+) {
     let (requests, responses) = crate::http::serve(
         service,
         address,
@@ -106,11 +163,196 @@ pub fn thumbnail_service<'a>(service: &Process<'a, Service>, address: std::net::
                 .with_state(bridge)
         }),
     );
+    let (client_items, remaining_items) = requests
+        .flat_map_ordered(q!(|request| {
+            let reply = crate::http::Message::map(request, self::render);
+            let archive_copy = reply.payload.clone();
+            let length = archive_copy
+                .as_ref()
+                .map(|payload| payload.len())
+                .map_err(|error| error.clone());
+
+            [
+                self::Delivery::Client(reply),
+                self::Delivery::Archive(archive_copy),
+                self::Delivery::Log(length),
+            ]
+        }))
+        .partition(q!(|item| { matches!(item, self::Delivery::Client(_)) }));
+
+    let (archive_items, log_items) =
+        remaining_items.partition(q!(|item| { matches!(item, self::Delivery::Archive(_)) }));
+
+    // Reply to the original HTTP client.
     responses.complete(
-        requests
-            .map(q!(|request| request.map(self::render)))
+        client_items
+            .filter_map(q!(|item| match item {
+                self::Delivery::Client(reply) => Some(reply),
+                _ => None,
+            }))
             .weaken_ordering::<NoOrder>(),
     );
+
+    // Send to the archive Hydro process.
+    let received_by_archive = archive_items
+        .filter_map(q!(|item| match item {
+            self::Delivery::Archive(result) => Some(result),
+            _ => None,
+        }))
+        .send(
+            archive,
+            TCP.fail_stop()
+                .name("thumbnail_to_archive")
+                .bincode(),
+        );
+        // .assume_ordering::<TotalOrder>(nondet!(/** Process incoming messages in their
+        //                                * arbitrary arrival order. */));
+
+    received_by_archive.clone().for_each(q!(|result| {
+        match result {
+            Ok(bytes) => eprintln!("[Archive] received {} bytes", bytes.len()),
+            Err(error) => eprintln!("[Archive] error: {:?}", error),
+        }
+    }));
+
+    log_items
+        .filter_map(q!(|item| match item {
+            self::Delivery::Log(length) => Some(length),
+            _ => None,
+        }))
+        .scan(
+            q!(|| 0_u64),
+            q!(|counter: &mut u64, length: Result<usize, String>| {
+                *counter += 1;
+                Some(length.map(|bytes| (bytes, *counter)))
+            }),
+        )
+        .send(
+            log,
+            TCP.fail_stop()
+                .name("thumbnail_to_archive")
+                .bincode(),
+        )
+        // .assume_ordering::<TotalOrder>(nondet!(/** Process incoming messages in their
+        //                                           * arbitrary arrival order. */))
+        .for_each(q!(|result| match result {
+            Ok((bytes, number)) =>
+                eprintln!("[Log] Thumbnail message #{}: {} bytes", number, bytes),
+            Err(error) => eprintln!("[Log] error receiving from thumbnail-service: {:?}", error),
+        }));
+
+    received_by_archive
+        .map(q!(|response| {
+            Response::map(response, |payload| payload.len())
+        }))
+        .scan(
+            q!(|| 0_u64),
+            q!(|counter: &mut u64, length: Result<usize, String>| {
+                *counter += 1;
+                Some(length.map(|bytes| (bytes, *counter)))
+            }),
+        )
+        .send(
+            log,
+            TCP.fail_stop()
+                .name("thumbnail_to_archive")
+                .bincode(),
+        )
+        // .assume_ordering::<TotalOrder>(nondet!(/** Process incoming messages in their
+        //                                                      * arbitrary arrival order. */))
+        .for_each(q!(|result| match result {
+            Ok((bytes, number)) => eprintln!("[Log] Archive message #{}: {} bytes", number, bytes),
+            Err(error) => eprintln!("[Log] error receiving from archive-service: {:?}", error),
+        }));
+}
+
+pub fn thumbnail_service_small_payload<'a>(
+    service: &Process<'a, Service>,
+    archive: &Process<'a, Archive>,
+    log: &Process<'a, Log>,
+    address: std::net::SocketAddr,
+) {
+    let (requests, responses) = crate::http::serve(
+        service,
+        address,
+        Config::default(),
+        q!(|bridge| {
+            Router::new()
+                .route("/health", axum::routing::get(|| async { "ok" }))
+                .route(
+                    "/thumbnail",
+                    axum::routing::post(self::handle_thumbnail_small_payload),
+                )
+                .layer(DefaultBodyLimit::max(self::MAX_BODY))
+                .with_state(bridge)
+        }),
+    );
+
+    let items = requests.map(q!(|request| {
+        let reply = crate::http::Message::map(request, self::work_small_payload);
+
+        let payload = reply.payload.as_ref().unwrap();
+        let number = u32::from_le_bytes(payload.as_slice().try_into().unwrap());
+
+        eprintln!("[Thumbnail] Sink received query_no {}", number);
+
+        reply
+    }));
+
+    responses.complete(items);
+}
+
+pub fn thumbnail_service_small_payload_with_state<'a>(
+    service: &Process<'a, Service>,
+    archive: &Process<'a, Archive>,
+    log: &Process<'a, Log>,
+    address: std::net::SocketAddr,
+) {
+    let (requests, responses) = crate::http::serve(
+        service,
+        address,
+        Config::default(),
+        q!(|bridge| {
+            Router::new()
+                .route("/health", axum::routing::get(|| async { "ok" }))
+                .route(
+                    "/thumbnail",
+                    axum::routing::post(self::handle_thumbnail_small_payload),
+                )
+                .layer(DefaultBodyLimit::max(self::MAX_BODY))
+                .with_state(bridge)
+        }),
+    );
+    let items = requests
+        .map(q!(|request| {
+            let reply = crate::http::Message::map(request, self::work_small_payload);
+            std::sync::Arc::new(reply)
+        }))
+        // .map(q!(|reply| async move {
+        //     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        //     reply
+        // }))
+        // .resolve_futures_ordered()
+        // .map(q!(|reply| {
+        //     std::thread::sleep(std::time::Duration::from_millis(0)); // note that this blocks the entire hydro thread from continuing work -> will achieve roughly 50 req/s
+        //     reply
+        // }))
+        .scan(
+            q!(|| 0_u64),
+            q!(|counter, reply| {
+                *counter += 1;
+                Some((reply, *counter))
+            }),
+        )
+        .map(q!(|(reply, number)| {
+            if (number % 10_000 == 0) {
+                eprintln!("[Thumbnail] Sink received seq_no #{} from scan", number);
+            }
+
+            std::sync::Arc::try_unwrap(reply).unwrap_or_else(|_| panic!("Failed to unwrap Arc"))
+        }));
+
+    responses.complete(items);
 }
 
 #[cfg(test)]
@@ -139,7 +381,7 @@ mod tests {
                     &response.unwrap(),
                     image::ImageFormat::Png,
                 )
-                .unwrap();
+                    .unwrap();
                 assert_eq!((output.width(), output.height()), expected);
             }
         }
@@ -159,7 +401,7 @@ mod tests {
                     height,
                     image: bytes
                 })
-                .is_err()
+                    .is_err()
             );
         }
     }

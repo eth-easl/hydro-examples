@@ -1,5 +1,6 @@
 use hydro_deploy::Deployment;
-use hydro_examples::thumbnail::{Service, thumbnail_service};
+use hydro_lang::deploy::{DockerDeploy, DockerNetwork};
+use hydro_examples::thumbnail::{thumbnail_service, Archive, Service, Log, thumbnail_service_small_payload_with_state};
 use hydro_lang::prelude::*;
 
 #[tokio::main(flavor = "current_thread")]
@@ -15,13 +16,22 @@ async fn main() {
         args.next().is_none(),
         "usage: thumbnail_local [bind_address]"
     );
-    let mut deployment = Deployment::new();
+    let mut deployment = DockerDeploy::new(
+        DockerNetwork::new("hydro-baseline".to_owned()),
+    );
     let mut flow = FlowBuilder::new();
     let service = flow.process::<Service>();
-    thumbnail_service(&service, address);
+    let archive = flow.process::<Archive>();
+    let log = flow.process::<Log>();
+    thumbnail_service_small_payload_with_state(&service, &archive, &log, address.clone());
+    // thumbnail_service(&service, &archive, &log, address);
     let _nodes = flow
-        .with_process(&service, deployment.Localhost())
+        .with_process(&service, deployment.add_localhost_docker(None, vec![]))
         .deploy(&mut deployment);
-    deployment.deploy().await.unwrap();
-    deployment.start_ctrl_c().await.unwrap();
+    _nodes.get_process(&service).expose_port(8080);
+    _nodes.get_process(&log).expose_port(10_000);
+
+    deployment.provision(&_nodes).await.unwrap();
+
+    println!("Deployment instance completed: {}", deployment.get_deployment_instance());
 }
