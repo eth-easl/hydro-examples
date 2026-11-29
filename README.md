@@ -94,3 +94,18 @@ python3 scripts/smoke_thumbnail.py http://127.0.0.1:9090
 The tests cover image processing, reply routing, and basic bridge errors. The
 smoke test exercises the generated Hydro process through HTTP, including
 concurrent requests.
+
+## Compile & run on cloudlab
+
+Compile with
+
+```
+cargo run --release --example thumbnail_local
+```
+
+Identify & rename docker image
+
+```
+docker images | grep hy-
+docker tag hy-service-<identified tag>-loc1v1:latest hydro-baseline:v1
+```

@@ -1,0 +1,39 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hydro-baseline
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: hydro-baseline
+  template:
+    metadata:
+      labels:
+        app: hydro-baseline
+    spec:
+      containers:
+        - name: hydro
+          image: hydro-baseline:v1
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8080
+          env:
+            - name: RUST_LOG
+              value: "warn"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hydro-baseline
+spec:
+  selector:
+    app: hydro-baseline
+  type: NodePort
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      nodePort: 30080
