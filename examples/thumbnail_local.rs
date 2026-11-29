@@ -29,7 +29,7 @@ async fn main() {
         .with_process(&service, deployment.add_localhost_docker(None, vec![]))
         .deploy(&mut deployment);
     _nodes.get_process(&service).expose_port(8080);
-    _nodes.get_process(&log).expose_port(10_000);
+    // _nodes.get_process(&log).expose_port(10_000);
 
     deployment.provision(&_nodes).await.unwrap();
 

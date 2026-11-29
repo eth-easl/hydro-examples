@@ -6,7 +6,7 @@ edition = "2024"
 
 [dependencies]
 hydro_lang = { git = "https://github.com/hydro-project/hydro.git", rev = "2e5529e425c57d4443dbaee1318e50776eadd0e6" }
-stageleft = "*"
+stageleft = "0.16.0"
 axum = "0.8"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 serde = { version = "1", features = ["derive"] }
@@ -15,7 +15,7 @@ tokio-util = { version = "0.7", features = ["rt"] }
 tokio-stream = "0.1"
 
 [build-dependencies]
-stageleft_tool = "*"
+stageleft_tool = "0.16.0"
 
 [dev-dependencies]
 hydro_deploy = { git = "https://github.com/hydro-project/hydro.git", rev = "2e5529e425c57d4443dbaee1318e50776eadd0e6" }
