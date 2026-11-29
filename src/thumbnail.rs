@@ -266,6 +266,11 @@ pub fn thumbnail_service<'a>(
         }));
 }
 
+enum SendDelivery {
+    Client(crate::http::Message<Response, Response>),
+    Log(u32),
+}
+
 pub fn thumbnail_service_small_payload<'a>(
     service: &Process<'a, Service>,
     archive: &Process<'a, Archive>,
@@ -288,18 +293,49 @@ pub fn thumbnail_service_small_payload<'a>(
         }),
     );
 
-    let items = requests.map(q!(|request| {
-        let reply = crate::http::Message::map(request, self::work_small_payload);
+    let (client_items, log_items) = requests
+        .flat_map_ordered(q!(|request| {
+            let number = request.payload.query_no;
 
-        let payload = reply.payload.as_ref().unwrap();
-        let number = u32::from_le_bytes(payload.as_slice().try_into().unwrap());
+            let reply = crate::http::Message::map(
+                request,
+                self::work_small_payload,
+            );
 
-        eprintln!("[Thumbnail] Sink received query_no {}", number);
+            [
+                self::SendDelivery::Client(reply),
+                self::SendDelivery::Log(number),
+            ]
+        }))
+        .partition(q!(|item| {
+            matches!(item, self::SendDelivery::Client(_))
+        }));
 
-        reply
-    }));
+    log_items
+        .filter_map(q!(|item| match item {
+            self::SendDelivery::Log(number) => Some(number),
+            _ => None,
+        }))
+        .send(
+            log,
+            TCP.fail_stop()
+                .name("thumbnail_to_log")
+                .bincode(),
+        )
+        .for_each(q!(|number| {
+            if number % 7777 == 0 {
+                eprintln!("[Log] Received query_no #{}", number);
+            }
+        }));
 
-    responses.complete(items);
+    responses.complete(
+        client_items
+            .filter_map(q!(|item| match item {
+                self::SendDelivery::Client(reply) => Some(reply),
+                _ => None,
+            }))
+            .weaken_ordering::<NoOrder>(),
+    );
 }
 
 pub fn thumbnail_service_small_payload_with_state<'a>(
