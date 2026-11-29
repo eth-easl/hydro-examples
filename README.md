@@ -306,6 +306,14 @@ Compile & run as before:
 cargo run --example thumbnail_local -- 0.0.0.0:8080
 ```
 
+Apply ksvc service YAMLs as before:
+
+```
+kubectl apply -f target/hydro_trybuild/hydro-examples/deploy/hy-service-loc1v1/hy-service-loc1v1.yaml
+kubectl apply -f target/hydro_trybuild/hydro-examples/deploy/hy-archive-loc2v1/hy-archive-loc2v1.yaml
+kubectl apply -f target/hydro_trybuild/hydro-examples/deploy/hy-log-loc3v1/hy-log-loc3v1.yaml
+```
+
 For communicating with the application find the kourier cluster ip with
 
 ```
@@ -339,5 +347,15 @@ locust -f locustfile.py \
     --run-time 2m \
     --csv results/10users-serverless-redis-1proc \
     --csv-full-history \
-    --html results/20users.html
+    --html results/10users.html
 ```
+
+Access the redis KV store:
+
+```
+kubectl exec -it redis-0 -n default -- redis-cli
+```
+
+List keys with `KEYS *`
+Get key with `GET <key>`
+Delete all keys with `FLUSHALL`
