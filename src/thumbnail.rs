@@ -323,7 +323,7 @@ pub fn thumbnail_service_small_payload<'a>(
                 .bincode(),
         )
         .for_each(q!(|number| {
-            if number % 7777 == 0 {
+            if number % 10_000 == 0 {
                 eprintln!("[Log] Received query_no #{}", number);
             }
         }));
