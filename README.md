@@ -333,7 +333,6 @@ curl -v \
 ```
 
 Running locust experiment (sample config):
-TODO: FIGURE OUT HOW TO ACCESS LOCUST PAGE FROM EXTERNAL MAYBE
 
 ```
 mkdir -p results
