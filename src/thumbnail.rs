@@ -55,7 +55,7 @@ fn validate_dimensions(width: u32, height: u32) -> Result<(), String> {
 /// Fit within the requested box, preserving aspect ratio and avoiding upscaling.
 /// Accept PNG/JPEG and always produce PNG. No filesystem or external storage.
 pub fn render(request: Request) -> Response {
-    eprintln!("Thumbnail service received request");
+    // eprintln!("Thumbnail service received request");
     validate_dimensions(request.width, request.height)?;
     if request.image.len() > MAX_BODY {
         return Err("image exceeds 8 MiB".into());
@@ -81,10 +81,10 @@ pub fn render(request: Request) -> Response {
 }
 
 pub fn work_small_payload(request: RequestSmallPayload) -> Response {
-    eprintln!(
-        "Thumbnail service received request, query_no: {}",
-        request.query_no
-    );
+    // eprintln!(
+    //     "Thumbnail service received request, query_no: {}",
+    //     request.query_no
+    // );
     let output: Vec<u8> = request.query_no.to_le_bytes().to_vec();
     Ok(output)
 }

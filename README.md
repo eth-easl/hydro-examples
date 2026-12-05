@@ -194,9 +194,9 @@ then go to `http://localhost:8089` in the browser.
 
 Add ssh key to client locally:
 
-```eval $(ssh-agent)
+```
+eval $(ssh-agent)
 ssh-add ~/.ssh/id_cloudlab
-
 ```
 
 
