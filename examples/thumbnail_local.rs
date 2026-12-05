@@ -71,7 +71,7 @@ async fn run() {
     let archive = flow.process::<Archive>();
     let log = flow.process::<Log>();
     // let external = flow.external::<()>();
-    thumbnail_service_small_payload_with_state(&service, &archive, &log);
+    thumbnail_service_small_payload(&service, &archive, &log);
     // let _nodes = flow
     //     .with_process(&service, deployment.add_knative_process())
     //     .with_external(&external, deployment.add_external("client".into()))
@@ -80,7 +80,7 @@ async fn run() {
     let _nodes = flow
         .with_process(&service, deployment.add_knative_process().with_application_http())
         // .with_process(&archive, deployment.add_knative_process())
-        // .with_process(&log, deployment.add_knative_process())
+        .with_process(&log, deployment.add_knative_process())
         .deploy(&mut deployment);
 
     // Stop after code generation if requested.
@@ -91,11 +91,11 @@ async fn run() {
 
     _nodes.get_process(&service).expose_port(8080);
     // _nodes.get_process(&archive).expose_port(8080);
-    // _nodes.get_process(&log).expose_port(8080);
+    _nodes.get_process(&log).expose_port(8080);
 
     let config: AutoscalingConfig = AutoscalingConfig {
-        min_scale: Some(0_u32),
-        max_scale: Some(4_u32),
+        min_scale: Some(1_u32),
+        max_scale: Some(1_u32),
         concurrency_target: Some(5_u32),
     };
 

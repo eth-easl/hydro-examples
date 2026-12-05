@@ -297,7 +297,7 @@ pub fn thumbnail_service_small_payload<'a>(
 
     let (client_items, log_items) = requests
         .flat_map_ordered(q!(|request| {
-            std::thread::sleep(std::time::Duration::from_millis(20)); // note that this blocks the entire hydro thread from continuing work -> will achieve roughly 50 req/s
+            // std::thread::sleep(std::time::Duration::from_millis(20)); // note that this blocks the entire hydro thread from continuing work -> will achieve roughly 50 req/s
 
             let number = request.payload.query_no;
 
@@ -329,12 +329,12 @@ pub fn thumbnail_service_small_payload<'a>(
         )
         .assume_ordering::<TotalOrder>(nondet!(/** Process incoming messages in their
                                                              * arbitrary arrival order. */))
-        .map(q!(|reply| {
-            std::thread::sleep(std::time::Duration::from_millis(20)); // note that this blocks the entire hydro thread from continuing work -> will achieve roughly 50 req/s
-            reply
-        }))
+        // .map(q!(|reply| {
+        //     std::thread::sleep(std::time::Duration::from_millis(20)); // note that this blocks the entire hydro thread from continuing work -> will achieve roughly 50 req/s
+        //     reply
+        // }))
         .for_each(q!(|number| {
-            if number % 1_000 == 0 {
+            if number % 10_000 == 0 {
                 eprintln!("[Log] Received query_no #{}", number);
             }
         }));
