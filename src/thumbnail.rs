@@ -295,58 +295,69 @@ pub fn thumbnail_service_small_payload<'a>(
         }),
     );
 
-    let (client_items, log_items) = requests
-        .flat_map_ordered(q!(|request| {
-            // std::thread::sleep(std::time::Duration::from_millis(20)); // note that this blocks the entire hydro thread from continuing work -> will achieve roughly 50 req/s
-
-            let number = request.payload.query_no;
-
-            let reply = crate::http::Message::map(
+    responses.complete(
+        requests
+            .map(q!(|request| {
+            crate::http::Message::map(
                 request,
                 self::work_small_payload,
-            );
-
-            [
-                self::SendDelivery::Client(reply),
-                self::SendDelivery::Log(number),
-            ]
-        }))
-        .partition(q!(|item| {
-            matches!(item, self::SendDelivery::Client(_))
-        }));
-
-    log_items
-        .filter_map(q!(|item| match item {
-            self::SendDelivery::Log(number) => Some(number),
-            _ => None,
-        }))
-        .send(
-            log,
-            HTTP.lossy(
-                nondet!(/** Knative HTTP may lose messages. Don't care for this test application*/),
             )
-                .bincode(),
-        )
-        .assume_ordering::<TotalOrder>(nondet!(/** Process incoming messages in their
-                                                             * arbitrary arrival order. */))
-        // .map(q!(|reply| {
-        //     std::thread::sleep(std::time::Duration::from_millis(20)); // note that this blocks the entire hydro thread from continuing work -> will achieve roughly 50 req/s
-        //     reply
-        // }))
-        .for_each(q!(|number| {
-            if number % 10_000 == 0 {
-                eprintln!("[Log] Received query_no #{}", number);
-            }
-        }));
-
-    responses.complete(
-        client_items
-            .filter_map(q!(|item| match item {
-                self::SendDelivery::Client(reply) => Some(reply),
-                _ => None,
-            }))
+        }))
             .weaken_ordering::<NoOrder>(),
     );
+
+    // let (client_items, log_items) = requests
+    //     .flat_map_ordered(q!(|request| {
+    //         // std::thread::sleep(std::time::Duration::from_millis(20)); // note that this blocks the entire hydro thread from continuing work -> will achieve roughly 50 req/s
+    //
+    //         let number = request.payload.query_no;
+    //
+    //         let reply = crate::http::Message::map(
+    //             request,
+    //             self::work_small_payload,
+    //         );
+    //
+    //         [
+    //             self::SendDelivery::Client(reply),
+    //             self::SendDelivery::Log(number),
+    //         ]
+    //     }))
+    //     .partition(q!(|item| {
+    //         matches!(item, self::SendDelivery::Client(_))
+    //     }));
+    //
+    // log_items
+    //     .filter_map(q!(|item| match item {
+    //         self::SendDelivery::Log(number) => Some(number),
+    //         _ => None,
+    //     }))
+    //     .send(
+    //         log,
+    //         HTTP.lossy(
+    //             nondet!(/** Knative HTTP may lose messages. Don't care for this test application*/),
+    //         )
+    //             .bincode(),
+    //     )
+    //     .assume_ordering::<TotalOrder>(nondet!(/** Process incoming messages in their
+    //                                                          * arbitrary arrival order. */))
+    //     // .map(q!(|reply| {
+    //     //     std::thread::sleep(std::time::Duration::from_millis(20)); // note that this blocks the entire hydro thread from continuing work -> will achieve roughly 50 req/s
+    //     //     reply
+    //     // }))
+    //     .for_each(q!(|number| {
+    //         if number % 10_000 == 0 {
+    //             eprintln!("[Log] Received query_no #{}", number);
+    //         }
+    //     }));
+    //
+    // responses.complete(
+    //     client_items
+    //         .filter_map(q!(|item| match item {
+    //             self::SendDelivery::Client(reply) => Some(reply),
+    //             _ => None,
+    //         }))
+    //         .weaken_ordering::<NoOrder>(),
+    // );
 }
 
 pub fn thumbnail_service_small_payload_with_state<'a>(
