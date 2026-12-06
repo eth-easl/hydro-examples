@@ -16,7 +16,7 @@ spec:
     spec:
       containers:
         - name: hydro
-          image: hydro-baseline:v1
+          image: hydro-baseline:v2
           imagePullPolicy: Never
           ports:
             - containerPort: 8080
