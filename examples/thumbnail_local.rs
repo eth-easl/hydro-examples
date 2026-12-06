@@ -23,14 +23,14 @@ async fn main() {
     let service = flow.process::<Service>();
     let archive = flow.process::<Archive>();
     let log = flow.process::<Log>();
-    thumbnail_service_small_payload(&service, &archive, &log, address.clone());
+    thumbnail_service_small_payload_with_state(&service, &archive, &log, address.clone());
     // thumbnail_service(&service, &archive, &log, address);
     let _nodes = flow
         .with_process(&service, deployment.add_localhost_docker(None, vec![]))
-        .with_process(&log, deployment.add_localhost_docker(None, vec![]))
+        // .with_process(&log, deployment.add_localhost_docker(None, vec![]))
         .deploy(&mut deployment);
     _nodes.get_process(&service).expose_port(8080);
-    _nodes.get_process(&log).expose_port(10_000);
+    // _nodes.get_process(&log).expose_port(10_000);
 
     deployment.provision(&_nodes).await.unwrap();
 
