@@ -94,8 +94,8 @@ async fn run() {
     // _nodes.get_process(&log).expose_port(8080);
 
     let config: AutoscalingConfig = AutoscalingConfig {
-        min_scale: Some(1_u32),
-        max_scale: Some(1_u32),
+        min_scale: Some(0_u32),
+        max_scale: Some(4_u32),
         concurrency_target: Some(5_u32),
     };
 
